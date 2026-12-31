@@ -28,6 +28,7 @@ import de.marmaro.krt.ffupdater.dialog.CardviewOptionsDialog
 import de.marmaro.krt.ffupdater.dialog.CardviewOptionsDialog.Companion.APP_WAS_HIDDEN
 import de.marmaro.krt.ffupdater.dialog.CardviewOptionsDialog.Companion.AUTO_UPDATE_CHANGED
 import de.marmaro.krt.ffupdater.settings.BackgroundSettings
+import de.marmaro.krt.ffupdater.settings.ForegroundSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,57 +52,69 @@ class MainRecyclerView(private val activity: MainActivity) : RecyclerView.Adapte
 
     @UiThread
     @SuppressLint("NotifyDataSetChanged")
-    suspend fun notifyInstalledApps(appsWithCorrectFingerprint: List<App>, appsWithWrongFingerprint: List<App>) {
-        val sortedAppsWithCorrectFingerprint = sortApps(appsWithCorrectFingerprint)
-        val allElements = sortedAppsWithCorrectFingerprint + appsWithWrongFingerprint
-        if (elements != allElements) {
+    suspend fun notifyInstalledApps(
+        appsWithCorrectFingerprint: List<App>,
+        appsWithWrongFingerprint: List<App>
+    ): List<App> {
+        val sortedApps = sortApps(appsWithCorrectFingerprint)
+        // An app can be hidden while sorting is suspended.
+        val hiddenApps = ForegroundSettings.hiddenApps
+        val visibleCorrect = sortedApps - hiddenApps
+        val visibleWrong = appsWithWrongFingerprint - hiddenApps
+        val allElements = visibleCorrect + visibleWrong
+        val correctSet = visibleCorrect.toSet()
+        val wrongSet = visibleWrong.toSet()
+        if (elements != allElements ||
+            this.appsWithCorrectFingerprint != correctSet ||
+            this.appsWithWrongFingerprint != wrongSet
+        ) {
             elements = allElements.toMutableList()
-            this.appsWithWrongFingerprint = appsWithWrongFingerprint.toSet()
-            this.appsWithCorrectFingerprint = sortedAppsWithCorrectFingerprint.toSet()
+            this.appsWithWrongFingerprint = wrongSet
+            this.appsWithCorrectFingerprint = correctSet
             notifyDataSetChanged()
         }
+        return visibleCorrect
     }
 
     @UiThread
-    @Throws(IllegalArgumentException::class)
     suspend fun notifyAppChange(app: App, updateStatus: InstalledAppStatus?) {
+        val index = elements.indexOf(app)
+        if (index == -1) return
+
         if (updateStatus == null) {
             appAndUpdateStatus.remove(app)
         } else {
             appAndUpdateStatus[app] = updateStatus
         }
-        val index = elements.indexOf(app)
-        require(index != -1)
         notifyItemChanged(index)
         sortAppsByUpdateAvailabilityAndName(app)
     }
 
     @UiThread
-    @Throws(IllegalArgumentException::class)
     fun notifyErrorForApp(app: App, message: Int, exception: Exception) {
-        errors[app] = ExceptionWrapper(message, exception)
-
         val index = elements.indexOf(app)
-        require(index != -1)
+        if (index == -1) return
+
+        errors[app] = ExceptionWrapper(message, exception)
         notifyItemChanged(index)
     }
 
     @UiThread
-    @Throws(IllegalArgumentException::class)
     fun notifyClearedErrorForApp(app: App) {
-        if (errors.containsKey(app)) {
-            errors.remove(app)
-            val index = elements.indexOf(app)
-            require(index != -1)
+        val index = elements.indexOf(app)
+        if (index != -1 && errors.remove(app) != null) {
             notifyItemChanged(index)
         }
     }
 
     private suspend fun sortAppsByUpdateAvailabilityAndName(app: App) {
-        val index = elements.indexOf(app)
-        require(index != -1)
+        val apps = appsWithCorrectFingerprint
+        if (app !in apps) return
 
-        val newOrder = sortApps(appsWithCorrectFingerprint.toList())
+        val newOrder = sortApps(apps.toList())
+        if (apps != appsWithCorrectFingerprint) return
+
+        val index = elements.indexOf(app)
         val newOrderItemIndex = elements.indexOf(newOrder[index])
         require(newOrderItemIndex != -1)
         if (newOrderItemIndex == index) {
@@ -240,8 +253,13 @@ class MainRecyclerView(private val activity: MainActivity) : RecyclerView.Adapte
                 notifyItemChanged(elements.indexOf(app))
             }
             dialog.setFragmentResultListener(APP_WAS_HIDDEN) { _, _ ->
-                notifyItemRemoved(elements.indexOf(app))
-                elements.remove(app)
+                val index = elements.indexOf(app)
+                if (index == -1) return@setFragmentResultListener
+
+                elements.removeAt(index)
+                appsWithCorrectFingerprint -= app
+                appsWithWrongFingerprint -= app
+                notifyItemRemoved(index)
             }
         }
     }

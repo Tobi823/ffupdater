@@ -173,13 +173,13 @@ class MainActivity : AppCompatActivity() {
         val appsWithCorrectSignature = InstalledAppsCache.getInstalledAppsWithCorrectSignature(context)
         val appsWithDifferentSignature = InstalledAppsCache.getInstalledAppsWithDifferentSignature(context)
 
-        recyclerViewMutex.withLock {
+        val visibleApps = recyclerViewMutex.withLock {
             recyclerView.notifyInstalledApps(
                 appsWithCorrectSignature,
                 if (ForegroundSettings.isHideAppsSignedByDifferentCertificate) listOf() else appsWithDifferentSignature
             )
         }
-        fetchLatestUpdates(appsWithCorrectSignature)
+        fetchLatestUpdates(visibleApps)
     }
 
     private suspend fun fetchLatestUpdates(apps: List<App>) {
